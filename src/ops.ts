@@ -3,7 +3,6 @@ import { planElisions, type BranchMessage, type ElideRegion, type PlanStep } fro
 import { resolveMetaTarget } from "./meta-session.ts";
 import { okResult, errorResult, type ToolResult } from "./tool-result.ts";
 import { branchAndReplay } from "./branch-replay.ts";
-import { createRemapRecorder, type RemapRecorder } from "./remap.ts";
 
 export const ELIDED_TYPE = "meta-elided";
 
@@ -29,7 +28,6 @@ export interface SessionLike {
 		display: boolean,
 		details?: unknown,
 	): string;
-	appendCustomEntry(customType: string, data?: unknown): string;
 	appendMessage(message: unknown): string;
 }
 
@@ -53,7 +51,7 @@ function frameSynopsis(synopsis: string, count: number): string {
 	].join("\n\n");
 }
 
-function executeStep(session: SessionLike, step: PlanStep, remap: RemapRecorder): void {
+function executeStep(session: SessionLike, step: PlanStep): void {
 	if (step.kind === "elide") {
 		session.appendCustomMessageEntry(
 			ELIDED_TYPE,
@@ -62,16 +60,14 @@ function executeStep(session: SessionLike, step: PlanStep, remap: RemapRecorder)
 			toElidedDetails(step.elided),
 		);
 	} else {
-		remap.record(step.message.id, session.appendMessage(step.message.message));
+		session.appendMessage(step.message.message);
 	}
 }
 
 export function applyElisions(session: SessionLike, regions: ElideRegion[]): void {
 	const branch = session.getBranch(session.getLeafId() ?? undefined);
 	const plan = planElisions(branch, regions);
-	const remap = createRemapRecorder(session);
-	branchAndReplay(session, plan.branchPointId, plan.tail, (step) => executeStep(session, step, remap));
-	remap.flush();
+	branchAndReplay(session, plan.branchPointId, plan.tail, (step) => executeStep(session, step));
 }
 
 export function elideRegions(targetPath: string, regions: ElideRegion[]): string {

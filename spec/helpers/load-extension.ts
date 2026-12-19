@@ -13,9 +13,8 @@ type ToolExecute = (
 type EventHandler = (event: unknown, ctx: unknown) => Promise<void>;
 
 export interface LoadedExtension {
-	appendedEntries: { customType: string; data: unknown }[];
-	onAppendEntry(handler: (customType: string, data: unknown) => void): void;
 	commandHandler(name: string): CommandHandler;
+	toolDefinition(name: string): Record<string, unknown>;
 	toolExecute(name: string): ToolExecute;
 	eventHandler(event: string): EventHandler;
 	hasRenderer(type: string): boolean;
@@ -39,13 +38,6 @@ export async function loadPiMeta(): Promise<LoadedExtension> {
 		state.activeTools = tools;
 	};
 
-	const appendedEntries: { customType: string; data: unknown }[] = [];
-	let appendHandler: ((customType: string, data: unknown) => void) | undefined;
-	result.runtime.appendEntry = ((customType: string, data: unknown) => {
-		appendedEntries.push({ customType, data });
-		appendHandler?.(customType, data);
-	}) as never;
-
 	const firstHandler = (event: string): EventHandler => {
 		const handlers = extension.handlers.get(event);
 		if (!handlers?.length) throw new Error(`no handler for ${event}`);
@@ -53,14 +45,15 @@ export async function loadPiMeta(): Promise<LoadedExtension> {
 	};
 
 	return {
-		appendedEntries,
-		onAppendEntry: (handler) => {
-			appendHandler = handler;
-		},
 		commandHandler: (name) => {
 			const command = extension.commands.get(name);
 			if (!command) throw new Error(`command ${name} not registered`);
 			return command.handler as never;
+		},
+		toolDefinition: (name) => {
+			const tool = extension.tools.get(name);
+			if (!tool) throw new Error(`tool ${name} not registered`);
+			return tool.definition as unknown as Record<string, unknown>;
 		},
 		toolExecute: (name) => {
 			const tool = extension.tools.get(name);

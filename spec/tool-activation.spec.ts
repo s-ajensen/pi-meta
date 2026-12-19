@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { reconcileToolActivation } from "../src/tool-activation.ts";
 
-const TOOLS = ["elide_regions", "apply_tags", "move_region"];
+const TOOLS = ["elide_regions"];
 
 test("arms every meta tool in a meta session", () => {
 	const result = reconcileToolActivation(["read", "bash"], true, TOOLS);

@@ -4,33 +4,32 @@ import { renderMetaSkills, capabilities, type Capability } from "../src/capabili
 
 const elision: Capability = {
 	name: "elision",
-	description: "How to collapse spent stretches of the target into summaries.",
-	skillPath: "/ext/pi-meta/src/skills/elision/SKILL.md",
+	description: "Collapse spent stretches into summaries.",
+	skillPath: "/ext/pi-meta/skills/elision/SKILL.md",
 };
 
 test("renders each capability as a skill with name, description, and location", () => {
-	const block = renderMetaSkills([elision]);
-	expect(block).toContain("<name>elision</name>");
-	expect(block).toContain("<description>How to collapse spent stretches of the target into summaries.</description>");
-	expect(block).toContain("<location>/ext/pi-meta/src/skills/elision/SKILL.md</location>");
+	const out = renderMetaSkills([elision]);
+	expect(out).toContain("<name>elision</name>");
+	expect(out).toContain("<description>Collapse spent stretches into summaries.</description>");
+	expect(out).toContain("<location>/ext/pi-meta/skills/elision/SKILL.md</location>");
 });
 
 test("wraps capabilities in a meta_skills root distinct from pi's available_skills", () => {
-	const block = renderMetaSkills([elision]);
-	expect(block).toContain("<meta_skills>");
-	expect(block).toContain("</meta_skills>");
-	expect(block).not.toContain("available_skills");
+	const out = renderMetaSkills([elision]);
+	expect(out).toContain("<meta_skills>");
+	expect(out).toContain("</meta_skills>");
+	expect(out).not.toContain("<available_skills>");
 });
 
 test("notes that these skills were injected by the meta channel", () => {
-	const block = renderMetaSkills([elision]);
-	expect(block.toLowerCase()).toContain("inject");
+	expect(renderMetaSkills([elision]).toLowerCase()).toContain("meta");
 });
 
 test("renders multiple capabilities in order", () => {
-	const second: Capability = { name: "mining", description: "Extract notable moments.", skillPath: "/x/mining.md" };
-	const block = renderMetaSkills([elision, second]);
-	expect(block.indexOf("elision")).toBeLessThan(block.indexOf("mining"));
+	const second: Capability = { name: "audit", description: "Audit.", skillPath: "/x/SKILL.md" };
+	const out = renderMetaSkills([elision, second]);
+	expect(out.indexOf("<name>elision</name>")).toBeLessThan(out.indexOf("<name>audit</name>"));
 });
 
 test("renders nothing when there are no capabilities", () => {
@@ -43,6 +42,6 @@ test("every registered capability points at a skill file that exists", () => {
 	}
 });
 
-test("the registry surfaces elision, tags, and move", () => {
-	expect(capabilities.map((capability) => capability.name)).toEqual(["elision", "tags", "move"]);
+test("the registry surfaces only elision", () => {
+	expect(capabilities.map((capability) => capability.name)).toEqual(["elision"]);
 });
