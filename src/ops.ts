@@ -31,37 +31,8 @@ export interface SessionLike {
 	appendMessage(message: unknown): string;
 }
 
-function toElidedDetails(elided: BranchMessage[]): ElidedDetails {
-	return {
-		op: "elided",
-		count: elided.length,
-		verbatim: elided.map((entry) => ({
-			role: entry.message?.role ?? "unknown",
-			content: entry.message?.content ?? null,
-		})),
-	};
-}
-
-function frameSynopsis(synopsis: string, count: number): string {
-	const removed = count === 1 ? "1 message was" : `${count} messages were`;
-	return [
-		`[ELISION — ${removed} removed from view. The summary between these markers replaces them.]`,
-		synopsis,
-		"[END ELISION — the documents, tool results, and reasoning behind this summary are no longer in context. Do not assert any fact above as verified; re-read or re-derive first.]",
-	].join("\n\n");
-}
-
-function executeStep(session: SessionLike, step: PlanStep): void {
-	if (step.kind === "elide") {
-		session.appendCustomMessageEntry(
-			ELIDED_TYPE,
-			frameSynopsis(step.synopsis, step.elided.length),
-			true,
-			toElidedDetails(step.elided),
-		);
-	} else {
-		session.appendMessage(step.message.message);
-	}
+interface ElideToolContext {
+	sessionManager: { getHeader?: () => { parentSession?: string } | null };
 }
 
 export function applyElisions(session: SessionLike, regions: ElideRegion[]): void {
@@ -77,10 +48,6 @@ export function elideRegions(targetPath: string, regions: ElideRegion[]): string
 	return `Elided ${count} ${count === 1 ? "region" : "regions"} in target. Verbatim preserved on the prior branch.`;
 }
 
-interface ElideToolContext {
-	sessionManager: { getHeader?: () => { parentSession?: string } | null };
-}
-
 export function runElideTool(params: { regions: ElideRegion[] }, ctx: ElideToolContext): ToolResult {
 	const target = resolveMetaTarget(ctx.sessionManager);
 	if (!target) {
@@ -90,5 +57,61 @@ export function runElideTool(params: { regions: ElideRegion[] }, ctx: ElideToolC
 		return okResult(elideRegions(target, params.regions));
 	} catch (err) {
 		return errorResult(err instanceof Error ? err.message : String(err));
+	}
+}
+
+function executeStep(session: SessionLike, step: PlanStep): void {
+	if (step.kind === "elide") {
+		session.appendCustomMessageEntry(
+			ELIDED_TYPE,
+			frameSynopsis(step.synopsis, step.elided.length),
+			true,
+			toElidedDetails(step.elided),
+		);
+	} else {
+		replayEntry(session, step.message);
+	}
+}
+
+function frameSynopsis(synopsis: string, count: number): string {
+	const removed = count === 1 ? "1 message was" : `${count} messages were`;
+	return [
+		`[ELISION — ${removed} removed from view. The summary between these markers replaces them.]`,
+		synopsis,
+		"[END ELISION — the documents, tool results, and reasoning behind this summary are no longer in context. Do not assert any fact above as verified; re-read or re-derive first.]",
+	].join("\n\n");
+}
+
+function toElidedDetails(elided: BranchMessage[]): ElidedDetails {
+	return {
+		op: "elided",
+		count: elided.length,
+		verbatim: elided.map(toElidedMessage),
+	};
+}
+
+function toElidedMessage(entry: BranchMessage): ElidedMessage {
+	if (entry.type === "custom_message") {
+		return {
+			role: entry.customType ?? "custom_message",
+			content: entry.content ?? null,
+		};
+	}
+	return {
+		role: entry.message?.role ?? "unknown",
+		content: entry.message?.content ?? null,
+	};
+}
+
+function replayEntry(session: SessionLike, entry: BranchMessage): void {
+	if (entry.type === "custom_message") {
+		session.appendCustomMessageEntry(
+			entry.customType ?? "custom_message",
+			entry.content ?? "",
+			entry.display ?? true,
+			entry.details,
+		);
+	} else {
+		session.appendMessage(entry.message);
 	}
 }

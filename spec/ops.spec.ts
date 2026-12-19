@@ -119,3 +119,101 @@ test("runElideTool reports an error when not called from a meta session", () => 
 	expect(result.isError).toBe(true);
 	expect(result.content[0].text).toContain("meta session");
 });
+
+test("replays custom_message entries after an elided region with customType, content, display, and details intact", () => {
+	const manager = SessionManager.inMemory();
+	const m0 = manager.appendMessage({ role: "user", content: [{ type: "text", text: "m0" }], timestamp: Date.now() });
+	const m1 = manager.appendMessage({ role: "user", content: [{ type: "text", text: "m1" }], timestamp: Date.now() });
+	manager.appendCustomMessageEntry("delegate_message", "report from subagent", true, { agent: "scout" });
+	manager.appendCustomMessageEntry("exchange_message", [{ type: "text", text: "peer ping" }], false, { room: "#ops" });
+	manager.appendMessage({ role: "user", content: [{ type: "text", text: "m2" }], timestamp: Date.now() });
+
+	applyElisions(manager as unknown as SessionLike, [{ fromId: m1, toId: m1, synopsis: "elided m1" }]);
+
+	const customEntries = activeElisions(manager) as Array<{
+		customType: string;
+		content: unknown;
+		display: boolean;
+		details?: unknown;
+	}>;
+	expect(customEntries).toHaveLength(3);
+	expect(customEntries[0].customType).toBe(ELIDED_TYPE);
+	expect(customEntries[1]).toMatchObject({
+		customType: "delegate_message",
+		content: "report from subagent",
+		display: true,
+		details: { agent: "scout" },
+	});
+	expect(customEntries[2]).toMatchObject({
+		customType: "exchange_message",
+		content: [{ type: "text", text: "peer ping" }],
+		display: false,
+		details: { room: "#ops" },
+	});
+	expect(activeMessages(manager).map((entry) => entry.id)[0]).toBe(m0);
+	expect(activeMessages(manager)).toHaveLength(2);
+});
+
+test("preserves an earlier meta-elided synopsis when a later elision branches before it", () => {
+	const manager = buildSession(6);
+	const initial = activeMessages(manager);
+
+	applyElisions(manager as unknown as SessionLike, [
+		{ fromId: initial[3].id, toId: initial[4].id, synopsis: "later region" },
+	]);
+	const afterFirst = activeMessages(manager);
+	applyElisions(manager as unknown as SessionLike, [
+		{ fromId: afterFirst[1].id, toId: afterFirst[2].id, synopsis: "earlier region" },
+	]);
+
+	const elisions = activeElisions(manager) as Array<{ customType: string; content: string }>;
+	expect(elisions).toHaveLength(2);
+	expect(elisions[0].content).toContain("earlier region");
+	expect(elisions[1].content).toContain("later region");
+});
+
+test("preserves a custom_message immediately before the first elided region", () => {
+	const manager = SessionManager.inMemory();
+	manager.appendMessage({ role: "user", content: [{ type: "text", text: "m0" }], timestamp: Date.now() });
+	const cmId = manager.appendCustomMessageEntry("exchange_message", "kept before branch", true, { from: "peer" });
+	const m1 = manager.appendMessage({ role: "user", content: [{ type: "text", text: "m1" }], timestamp: Date.now() });
+
+	applyElisions(manager as unknown as SessionLike, [{ fromId: m1, toId: m1, synopsis: "elided m1" }]);
+
+	const customEntries = activeElisions(manager) as Array<{ id: string; customType: string; content: string }>;
+	expect(customEntries).toHaveLength(2);
+	expect(customEntries[0].id).toBe(cmId);
+	expect(customEntries[0].customType).toBe("exchange_message");
+	expect(customEntries[1].customType).toBe(ELIDED_TYPE);
+});
+
+test("eliding across a custom_message captures its customType and content in verbatim details", () => {
+	const manager = SessionManager.inMemory();
+	const m0 = manager.appendMessage({ role: "user", content: [{ type: "text", text: "m0" }], timestamp: Date.now() });
+	manager.appendCustomMessageEntry("delegate_message", "subagent findings", true, { agent: "a1" });
+	const m2 = manager.appendMessage({ role: "user", content: [{ type: "text", text: "m2" }], timestamp: Date.now() });
+
+	applyElisions(manager as unknown as SessionLike, [{ fromId: m0, toId: m2, synopsis: "all three" }]);
+
+	const elision = activeElisions(manager)[0] as {
+		details?: { count: number; verbatim: Array<{ role: string; content: unknown }> };
+	};
+	expect(elision.details?.count).toBe(3);
+	expect(elision.details?.verbatim[1]).toEqual({
+		role: "delegate_message",
+		content: "subagent findings",
+	});
+});
+
+test("eliding the first message preserves preceding session metadata entries on the active branch", () => {
+	const manager = SessionManager.inMemory();
+	manager.appendSessionInfo("named-session");
+	manager.appendModelChange("anthropic", "claude-fable-5-2");
+	const m0 = manager.appendMessage({ role: "user", content: [{ type: "text", text: "m0" }], timestamp: Date.now() });
+	manager.appendMessage({ role: "user", content: [{ type: "text", text: "m1" }], timestamp: Date.now() });
+
+	applyElisions(manager as unknown as SessionLike, [{ fromId: m0, toId: m0, synopsis: "elided first" }]);
+
+	const types = manager.getBranch(manager.getLeafId() ?? undefined).map((entry) => entry.type);
+	expect(types).toEqual(["session_info", "model_change", "custom_message", "message"]);
+});

@@ -4,6 +4,10 @@ export interface BranchMessage {
 	id: string;
 	type: string;
 	message?: { role: string; content: unknown; toolCallId?: string };
+	customType?: string;
+	content?: string | unknown[];
+	display?: boolean;
+	details?: unknown;
 }
 
 export interface ElideRegion {
@@ -25,6 +29,45 @@ interface ResolvedRegion {
 	fromIdx: number;
 	toIdx: number;
 	synopsis: string;
+}
+
+export function planElisions(branch: BranchMessage[], regions: ElideRegion[]): ElisionPlan {
+	if (regions.length === 0) {
+		throw new Error("no regions to elide");
+	}
+	const messages = branch.filter(isConversationEntry);
+	const resolved = resolveRegions(messages, regions);
+
+	const regionByStart = new Map(resolved.map((region) => [region.fromIdx, region]));
+	const tail: PlanStep[] = [];
+	let index = resolved[0].fromIdx;
+	while (index < messages.length) {
+		const region = regionByStart.get(index);
+		if (region) {
+			tail.push({ kind: "elide", synopsis: region.synopsis, elided: messages.slice(region.fromIdx, region.toIdx + 1) });
+			index = region.toIdx + 1;
+		} else {
+			tail.push({ kind: "keep", message: messages[index] });
+			index += 1;
+		}
+	}
+
+	return { branchPointId: findBranchPointId(branch, messages[resolved[0].fromIdx].id), tail };
+}
+
+function isConversationEntry(entry: BranchMessage): boolean {
+	return entry.type === "message" || entry.type === "custom_message";
+}
+
+function resolveRegions(messages: BranchMessage[], regions: ElideRegion[]): ResolvedRegion[] {
+	const ordered = orderByPosition(regions.map((region) => resolveRegion(messages, region)));
+	rejectOverlaps(ordered);
+	rejectSeveredToolPairs(
+		messages,
+		(idx) => elidedIndexFor(idx, ordered),
+		(callId) => `elide region boundary severs a tool call from its result (${callId}); widen the region to include both`,
+	);
+	return ordered;
 }
 
 function resolveRegion(messages: BranchMessage[], region: ElideRegion): ResolvedRegion {
@@ -60,41 +103,7 @@ function elidedIndexFor(messageIdx: number, regions: ResolvedRegion[]): number |
 	return region ? region.fromIdx : undefined;
 }
 
-function resolveRegions(messages: BranchMessage[], regions: ElideRegion[]): ResolvedRegion[] {
-	const ordered = orderByPosition(regions.map((region) => resolveRegion(messages, region)));
-	rejectOverlaps(ordered);
-	rejectSeveredToolPairs(
-		messages,
-		(idx) => elidedIndexFor(idx, ordered),
-		(callId) => `elide region boundary severs a tool call from its result (${callId}); widen the region to include both`,
-	);
-	return ordered;
-}
-
-function findBranchPointId(messages: BranchMessage[], firstFromIdx: number): string | undefined {
-	return firstFromIdx > 0 ? messages[firstFromIdx - 1].id : undefined;
-}
-
-export function planElisions(branch: BranchMessage[], regions: ElideRegion[]): ElisionPlan {
-	if (regions.length === 0) {
-		throw new Error("no regions to elide");
-	}
-	const messages = branch.filter((entry) => entry.type === "message");
-	const resolved = resolveRegions(messages, regions);
-
-	const regionByStart = new Map(resolved.map((region) => [region.fromIdx, region]));
-	const tail: PlanStep[] = [];
-	let index = resolved[0].fromIdx;
-	while (index < messages.length) {
-		const region = regionByStart.get(index);
-		if (region) {
-			tail.push({ kind: "elide", synopsis: region.synopsis, elided: messages.slice(region.fromIdx, region.toIdx + 1) });
-			index = region.toIdx + 1;
-		} else {
-			tail.push({ kind: "keep", message: messages[index] });
-			index += 1;
-		}
-	}
-
-	return { branchPointId: findBranchPointId(messages, resolved[0].fromIdx), tail };
+function findBranchPointId(branch: BranchMessage[], firstElidedId: string): string | undefined {
+	const rawIdx = branch.findIndex((entry) => entry.id === firstElidedId);
+	return rawIdx > 0 ? branch[rawIdx - 1].id : undefined;
 }
